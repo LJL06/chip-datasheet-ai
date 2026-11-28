@@ -7,7 +7,16 @@
 const MODEL_ID = "Xenova/distilbert-base-uncased-distilled-squad";
 const PDFJS_CDN = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
 const PDFJS_WORKER = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-const TRANSFORMERS_CDN = "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js";
+// BUG (2026-11-28, live Chrome): @xenova/transformers@2.17.2/dist/transformers.min.js
+// is an ES-module bundle (it ends with `export{...pipeline...}`), NOT a UMD
+// script — it sets no window.transformers, so loadScript() + destructuring
+// from window.transformers always failed in the browser. Fix: dynamic
+// ES-module import of the jsDelivr +esm build, which is a real ESM wrapper
+// around the same package. Fallback: direct ESM import of the dist bundle.
+// Verified 2026-11-28: dist file is 877 KB, starts `var __webpack_modules__`,
+// ends `export{...pipeline...}`, contains no `window.transformers`.
+const TRANSFORMERS_ESM = "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/+esm";
+const TRANSFORMERS_ESM_FALLBACK = "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js";
 
 const $ = (id) => document.getElementById(id);
 const state = { qa: null, modelStatus: "idle", // idle | loading | ready | failed
@@ -55,17 +64,55 @@ function sentenceWith(text, answer) {
 
 /* ---------- rule-based fallback (NOT AI — always labelled) ---------- */
 const STOP = new Set(("what is are the does do how many much which when where who whom whose a an the of in on for to and or is it its this that with by from as at be can".split(" ")));
+// BUG (2026-11-28, live Chrome): "What is the I/O supply voltage?" returned
+// the DVDD sentence ("The digital core supply DVDD is 1.1 V nominal.").
+// Root cause: stripping punctuation turns "I/O" into "i" / "o", both dropped
+// by the length>2 filter, so the question lost its distinguishing term and
+// every "supply" sentence tied at 1 word — the DVDD sentence came first.
+// Fix: detect the specific supply name in the RAW question (before stripping)
+// and score it heavily; penalise a sentence about a different named supply.
+const SUPPLY_NAMES = ["iovdd", "dvdd", "usb_vdd", "usb_vddd", "adc_avdd", "vreg_vin", "vreg_vout"];
 function ruleFallback(question, text) {
-  const qwords = question.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/)
+  const qRaw = question.toLowerCase();
+  // "I/O" must be detected before punctuation is stripped ("i/o" -> "i o").
+  const wantsIO = /\bi\/?o\b/.test(qRaw) || qRaw.includes("input/output") || qRaw.includes("iovdd");
+  const wantsCore = qRaw.includes("core") || qRaw.includes("dvdd");
+  const qwords = qRaw.replace(/[^a-z0-9\s]/g, " ").split(/\s+/)
     .filter((w) => w.length > 2 && !STOP.has(w));
   const sentences = text.split(/(?<=[.!?])\s+/).filter((s) => s.length > 10);
-  let best = null, bestScore = 0;
+  let best = null, bestScore = -Infinity;
   for (const s of sentences) {
     const low = s.toLowerCase();
-    const score = qwords.reduce((n, w) => n + (low.includes(w) ? 1 : 0), 0);
+    let score = qwords.reduce((n, w) => n + (low.includes(w) ? 1 : 0), 0);
+    // Exact named-supply match beats a generic "supply" match.
+    for (const name of SUPPLY_NAMES) {
+      if (qRaw.includes(name) && low.includes(name)) score += 6;
+    }
+    if (wantsIO) {
+      if (low.includes("iovdd") || low.includes("i/o supply") || low.includes("digital i/o supply")) score += 10;
+      if ((low.includes("dvdd") || low.includes("core supply")) && !low.includes("iovdd")) score -= 8;
+    }
+    if (wantsCore) {
+      if (low.includes("dvdd") || low.includes("core supply")) score += 10;
+      if (low.includes("iovdd") && !low.includes("dvdd")) score -= 8;
+    }
+    // "How many …?" — prefer a sentence where a standalone number sits
+    // near a question word, e.g. "has 45 GPIOs", "30 user-bank GPIO".
+    // (Without this, "How many GPIOs does the ESP32-S3 have?" tied with the
+    // Features sentence, which mentions ESP32-S3 but gives no count.)
+    if (qRaw.includes("how many") || qRaw.includes("how much")) {
+      const toks = low.split(/\s+/);
+      outer: for (let i = 0; i < toks.length; i++) {
+        const clean = toks[i].replace(/[^a-z0-9]/g, "");
+        if (!/^\d+(\.\d+)?$/.test(clean)) continue; // pure number only — "esp32-s3" is not a count
+        for (let j = Math.max(0, i - 3); j <= Math.min(toks.length - 1, i + 3); j++) {
+          if (qwords.some((w) => toks[j].includes(w))) { score += 5; break outer; }
+        }
+      }
+    }
     if (score > bestScore) { bestScore = score; best = s; }
   }
-  if (!best || bestScore === 0) return null;
+  if (!best || bestScore <= 0) return null;
   return { answer: best.trim(), snippet: best.trim(), score: null, source: "rule" };
 }
 
@@ -78,8 +125,20 @@ async function ensureModel() {
   log("Loading " + MODEL_ID + " via Transformers.js…");
   const t0 = performance.now();
   try {
-    if (typeof window.transformers === "undefined") await loadScript(TRANSFORMERS_CDN);
-    const { pipeline, env } = window.transformers;
+    // Dynamic ESM import (not <script src> + window.transformers — see note
+    // at TRANSFORMERS_ESM above). import() of a remote URL works from a
+    // classic script in Chrome. Fall back to the dist ESM bundle if +esm fails.
+    let mod;
+    try {
+      mod = await import(TRANSFORMERS_ESM);
+    } catch (esmErr) {
+      log("jsDelivr +esm import failed (" + esmErr.message + ") — trying dist ESM bundle");
+      mod = await import(TRANSFORMERS_ESM_FALLBACK);
+    }
+    if (!mod || typeof mod.pipeline !== "function") {
+      throw new Error("Transformers.js module loaded but exports no pipeline() function");
+    }
+    const { pipeline, env } = mod;
     env.allowLocalModels = false;
     state.qa = await pipeline("question-answering", MODEL_ID, { quantized: true });
     state.modelStatus = "ready";

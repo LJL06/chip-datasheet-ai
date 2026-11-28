@@ -49,12 +49,77 @@ network; use a local server for the demo video.)
   GPIO11–20) — verified 2026-11-28 against Raspberry Pi / Espressif
   datasheet summaries. No pin numbers or voltages were invented.
 
+## Fixes 2026-11-28 (two bugs found in a live Chrome test of https://ljl06.github.io/chip-datasheet-ai/, 18:05–18:07 CST, twice after refresh)
+
+### Bug 1 — AI model never loaded in the browser
+- **Symptom:** page showed "AI model failed to load — answers below are
+  rule-based, NOT AI"; log: `Model load failed: Cannot destructure property
+  'pipeline' of 'window.transformers' as it is undefined.`
+- **Root cause (verified by fetching the bundle):**
+  `https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js`
+  (877 KB, HTTP 200) is an **ES-module bundle, not a UMD script** — it starts
+  `var __webpack_modules__` and ends `export{...pipeline...}`, and sets no
+  `window.transformers`. Loading it with a classic `<script src>` can never
+  work. The earlier Node test passed only because it used the npm package.
+- **Fix (app.js):** `ensureModel()` now does a dynamic ESM import instead:
+  `await import("https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/+esm")`
+  (jsDelivr ESM wrapper, 223 KB, verified to export `pipeline`/`env`), with a
+  fallback import of the dist ESM bundle. It throws a clear error if the
+  module exports no `pipeline()` function. Model unchanged:
+  `Xenova/distilbert-base-uncased-distilled-squad`, quantized, on-device.
+- **How tested:** no headless Chrome is usable from this VM — the bundled
+  Chromium (`/opt/meta-chromium/chrome`, 157) refuses to start without the
+  Hatch WebGL domain policy / sandbox proxy socket, which is parent-agent
+  browser infrastructure, not available to this agent. Instead, the exact
+  browser code path was verified in Node: the +esm bundle and its deps
+  (`onnxruntime-web@1.14.0`, `@huggingface/jinja@0.2.2`) were downloaded from
+  jsDelivr, `/npm/...` imports rewritten to local files, and the entry imported
+  (browser shims `self` + `Worker` only — both exist natively in Chrome).
+  Result: `pipeline: function | env: object`, **model loaded in 10.1 s**,
+  QA "What is the I/O supply voltage?" → `{"answer":"1. 8 v to 3. 3 v",
+  "score":0.818}` (correct; the token-spacing artefact is why the UI also
+  shows the source sentence). Test used `env.backends.onnx.wasm.numThreads = 1`
+  because GitHub Pages serves no COOP/COEP headers, so Chrome there has no
+  SharedArrayBuffer and onnxruntime-web picks the single-threaded wasm build
+  anyway; the threaded build's `Worker` path is a Node-only failure
+  (`ERR_WORKER_PATH`), not a browser failure. `app.js` does not force
+  numThreads — it lets onnxruntime-web auto-detect.
+
+### Bug 2 — rule-based fallback answered the I/O-voltage question wrong
+- **Symptom:** "What is the I/O supply voltage?" returned "The digital core
+  supply DVDD is 1.1 V nominal." Correct: "The digital I/O supply IOVDD is
+  1.8 V to 3.3 V, nominal 1.8 V or 3.3 V."
+- **Root cause:** stripping punctuation turned "I/O" into "i" / "o", both
+  dropped by the length>2 word filter, so the question lost its distinguishing
+  term and every "supply" sentence tied — the DVDD sentence came first.
+- **Fix (app.js, `ruleFallback()`):** the specific supply name is now detected
+  in the RAW question before stripping (`i/o`, `io`, `input/output`, `iovdd`,
+  `dvdd`, `core`); sentences containing the asked-for supply (IOVDD / "I/O
+  supply") get +10, sentences about a different named supply (DVDD / "core
+  supply") get −8; exact named-supply matches (iovdd, dvdd, usb_vdd, vreg_*)
+  get +6. Also added a "how many" boost: a standalone number within 3 words
+  of a question word (e.g. "has 45 GPIOs") scores +5 — this fixed a second
+  tie found by the harness ("How many GPIOs does the ESP32-S3 have?" had
+  tied with the Features sentence).
+- **How tested:** harness in `/tmp/chipfix/harness.mjs` loads the ACTUAL
+  shipped `app.js` + `demo-data.js` in a Node vm with DOM stubs and runs
+  `ruleFallback()` against the real demo texts. **9/9 passed**, including
+  the 5 required: GPIO count → "30 user-bank GPIO", I/O supply voltage →
+  "IOVDD is 1.8 V to 3.3 V", 5 V tolerant → "not 5 V tolerant", max clock →
+  "133 MHz", plus a regression check — "What is the core supply voltage?"
+  still correctly returns "DVDD is 1.1 V" — and all 4 ESP32-S3 demo questions
+  (45 GPIOs, USB GPIO19/20, strapping GPIO0/3/45/46, operating voltage
+  3.0–3.6 V). `node --check` passes on `app.js` and `demo-data.js`.
+
 ## What is still broken / untested
-- **End-to-end browser run NOT yet tested** — no live browser was available to
-  this agent. The model-load path in a real browser (jsDelivr → Transformers.js
-  → HF model download → first QA) must be clicked through once in Chrome
-  before the demo video is recorded. If it fails there, the fallback still
-  works, but the "AI" claim in the submission must be downgraded honestly.
+- **End-to-end run in a real Chrome browser is STILL untested** — the headless
+  Chromium on this VM cannot start (Hatch WebGL domain policy / sandbox proxy
+  socket unavailable to this agent), so the fix above is proven at the
+  module level, not in a literal browser. It MUST be clicked through once in
+  the user's own Chrome on https://ljl06.github.io/chip-datasheet-ai/
+  (Load AI model → ask "What is the I/O supply voltage?") before the demo
+  video is recorded. If it fails there, the fallback still works, but the
+  "AI" claim in the submission must be downgraded honestly.
 - PDF upload path is code-complete but **not end-to-end tested** (no real PDF
   was run through it here). Test with a real RP2040/ESP32-S3 PDF before filming.
 - QA is extractive only: it cannot reason, cannot reliably read tables in
