@@ -34,10 +34,12 @@ const DEMOS = {
 
 const DEMO_QUESTIONS = {
   rp2040: [
+    // Most reliable first (GPIO count, max clock); the I/O-voltage question
+    // stays — it must pass with the re-rank fix, not be hidden.
     "How many GPIO pins does the RP2040 have?",
+    "What is the maximum system clock?",
     "What is the I/O supply voltage?",
-    "Is the RP2040 5V tolerant?",
-    "What is the maximum system clock?"
+    "Is the RP2040 5V tolerant?"
   ],
   esp32s3: [
     "How many GPIOs does the ESP32-S3 have?",

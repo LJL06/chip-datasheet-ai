@@ -111,13 +111,84 @@ network; use a local server for the demo video.)
   (45 GPIOs, USB GPIO19/20, strapping GPIO0/3/45/46, operating voltage
   3.0–3.6 V). `node --check` passes on `app.js` and `demo-data.js`.
 
+## Fix 2026-11-28 (second live-Chrome miss — QA picks the wrong chunk/span)
+
+### Symptom (live Chrome, https://ljl06.github.io/chip-datasheet-ai/, 18:21 CST)
+Model now LOADED (14.5 s, "AI ready"). Q1 "How many GPIO pins does the
+RP2040 have?" → "30", 71%, correct. Q2 "What is the I/O supply voltage?" →
+"1.1 v", 81% confidence, WRONG — citing "[Typical circuit]: uses the
+on-chip regulator to make the 1.1 V core supply" (DVDD, not I/O). Correct:
+"The digital I/O supply IOVDD is 1.8 V to 3.3 V, nominal 1.8 V or 3.3 V."
+An earlier Node test on a short context had answered Q2 correctly (0.818),
+so this was chunk ranking, not the model itself.
+
+### Root cause (verified per-chunk in Node, real model)
+The demo text is 236 words / 3 chunks (120 words, 30 overlap). Chunk 2
+(Typical circuit only) contains no IOVDD sentence, yet the model is most
+confident there (0.806 for "1.1 v") because 1.1 V is the only voltage-like
+span in that chunk. A global-max QA score across chunks is therefore not
+trustworthy. Two further findings from the per-chunk diagnostic:
+- Even in the relevant chunks (0 and 1) the model prefers the I/O *range*
+  sentence ("The I/O supply range is 1.62 V to 3.63 V", 0.25–0.27) over the
+  nominal sentence — but the nominal sentence alone scores 0.927 and the
+  range sentence alone 0.868, so the model knows the nominal answer when
+  the context is focused.
+- The strapping question got no usable chunk answer at all (best spans
+  "[ usb" 0.247 / "esp32 - s3" 0.109), while the strapping section/sentence
+  alone gives the pin list at 0.926 — the model extracts list answers fine
+  from a focused context but drowns when a 120-word chunk holds three
+  competing pin lists (GPIO, USB, ADC).
+
+### Fix (app.js — `questionTerms` / `chunkRelevance` / `snippetIsGrounded` / `pickBest` / `askAIWithQA`)
+1. **Relevance re-rank (already in place, kept):** chunks are scored by
+   distinctive question terms (named supply IOVDD/DVDD +10, "I/O supply"
+   phrase +8, topical words +3, generic +1, conflicting supply −8, spec
+   questions −3 for "[Typical circuit]"). Q2 relevance: chunk 0 = 12,
+   chunk 1 = 10, chunk 2 = −10 (excluded from the tier). QA runs only on
+   the top tier (within 6 of the best chunk).
+2. **Grounding fall-through (kept):** a span is used only if its quoted
+   source sentence contains a distinctive question term (named supply,
+   "I/O supply", or a topical word like gpio/usb/strapping/clock/tolerant).
+   A sentence with only generic words ("supply", "voltage") does not count.
+3. **NEW — low-confidence zoom-in:** if the best grounded chunk answer is
+   weak (< 0.5) or missing, re-ask against each single sentence and take
+   the best grounded sentence answer if it beats the chunk answer. Same
+   model, same source text — only a narrower context window.
+4. **NEW — nominal preference (`pickBest`):** for value questions ("what is
+   the voltage/clock/...", but NOT "range/limit/maximum" questions), a span
+   from the sentence stating the NOMINAL value beats a range/limits
+   sentence. This is a selection rule, not a hard-coded answer — it names
+   no chip, pin, or number.
+5. **DEMO_QUESTIONS (demo-data.js):** RP2040 order is now GPIO count, max
+   clock, I/O supply voltage, 5 V tolerant. The I/O-voltage question is
+   NOT deleted — it must pass with the fix, not be hidden.
+- No answer is hard-coded anywhere; the AI label and confidence shown are
+  always the model's own score for the chosen span.
+
+### How tested (Node, real model, actual shipped app.js + demo-data.js)
+- `node --check` passes on `app.js` and `demo-data.js`.
+- Rule-based fallback harness (`/tmp/chipfix/harness.mjs`): **9/9 passed**
+  (unchanged code, no regression).
+- AI harness (`/tmp/chipfix/ai-harness.mjs`, model loaded in 11.0 s):
+  **8/8 passed** — GPIO "30" 0.708 · max clock "133 mhz" 0.946 ·
+  **I/O voltage "1. 8 v to 3. 3 v" 0.927, snippet = the IOVDD sentence**
+  ("The digital I/O supply IOVDD is 1.8 V to 3.3 V, nominal 1.8 V or
+  3.3 V.") · 5 V tolerant "not 5 v tolerant" 0.567 · ESP32 "45" 0.686 ·
+  USB "gpio19 (d minus) and gpio20 (d plus)" 0.614 · strapping "gpio0,
+  gpio3, gpio45 and gpio46" 0.841 · operating voltage "3. 0 v to 3. 6 v"
+  0.945. (Token-spacing artefacts in the raw answer, e.g. "1. 8 v", are
+  why the UI also shows the clean quoted source sentence.)
+- Cost of the zoom-in: it fires only when the chunk answer is weak, and
+  adds roughly 15–20 short QA calls (a few seconds in the browser).
+
 ## What is still broken / untested
 - **End-to-end run in a real Chrome browser is STILL untested** — the headless
   Chromium on this VM cannot start (Hatch WebGL domain policy / sandbox proxy
-  socket unavailable to this agent), so the fix above is proven at the
-  module level, not in a literal browser. It MUST be clicked through once in
+  socket unavailable to this agent), so the fix above is proven with the real
+  model in Node, not in a literal browser. It MUST be clicked through once in
   the user's own Chrome on https://ljl06.github.io/chip-datasheet-ai/
-  (Load AI model → ask "What is the I/O supply voltage?") before the demo
+  (Load AI model → ask "What is the I/O supply voltage?" and "Which pins are
+  strapping pins?") after re-uploading the fixed `app.js`, before the demo
   video is recorded. If it fails there, the fallback still works, but the
   "AI" claim in the submission must be downgraded honestly.
 - PDF upload path is code-complete but **not end-to-end tested** (no real PDF
