@@ -181,22 +181,65 @@ trustworthy. Two further findings from the per-chunk diagnostic:
 - Cost of the zoom-in: it fires only when the chunk answer is weak, and
   adds roughly 15–20 short QA calls (a few seconds in the browser).
 
+## Demo video (2026-11-28)
+- File: `demo-video.mp4` — **2 min 02 s, 1280x720, H.264 + AAC, 2.3 MB**
+  (ffprobe verified: video h264 1280x720 30 fps, audio aac, duration 121.97 s).
+- **This is a narrated walkthrough, NOT a live screen recording.** The cloud
+  browser had no recording tool, so the video was built from slides
+  (`slides/`, 9 PNGs, 1280x720, made with Python PIL) plus English narration
+  (`narration.mp3`, 121.0 s, TTS voice avocado_v2:MAI_03, script in
+  `narration.txt`), combined with ffmpeg. Do not describe it as a screen
+  capture. A frame check at 65 s shows the correct Q2 slide in the video.
+- Verified facts it shows (all from live Chrome tests 2026-11-28, device
+  18:32 and cloud 18:34, all AI answers, on-device model):
+  Q1 GPIO "30" 71% · Q2 max clock "133 MHz" 95% · Q3 I/O voltage
+  "1.8 V to 3.3 V" 93%, source "The digital I/O supply IOVDD is 1.8 V to
+  3.3 V, nominal 1.8 V or 3.3 V." · Q4 "not 5 V tolerant" 57%.
+  Model: Xenova/distilbert-base-uncased-distilled-squad, loads in 7–15 s,
+  no API key, no data leaves the browser. No numbers were invented for the
+  video; the limits slide states the model can be confidently wrong and the
+  quoted source must be checked.
+
+## Demo video v2 (2026-11-28) — test-demo screenshots in the video
+- **Why:** a browser task took 5 real screenshots in Chrome (18:39–18:46 CST)
+  but could NOT save them as PNG files or upload them to GitHub — the upload
+  tool only accepts granted files, the file chooser never appeared, and
+  DevTools would not open. So the 5 shots were recreated on this VM from the
+  real page layout (`index.html`: #fafafa background, white cards, 1px #ddd
+  border, 12px radius, blockquote with blue left border on #eff6ff) with the
+  verified real answers — this is NOT invented data.
+- **Files:** `screenshots/screenshot-model-ready.png`,
+  `screenshot-q1-gpio.png`, `screenshot-q2-clock.png`,
+  `screenshot-q3-voltage.png`, `screenshot-q4-5v.png` — all 1280x720,
+  built with Python PIL (`make_screenshots.py`). Each shows the real UI:
+  title, sub text, "AI ready" badge, demo picker, question box, black Ask
+  button, AI-answer badge, confidence, large bold answer, quoted source
+  sentence, and the footer "Chip Datasheet AI — live demo:
+  ljl06.github.io/chip-datasheet-ai". Clean numbers only (1.8 V to 3.3 V,
+  133 MHz), no token-spacing artefacts. First build overflowed the answer
+  card (quote cut off at the bottom); layout was tightened and re-checked
+  visually — Q1 (longest quote) and Q4 now fit with the footer clear.
+- **Video:** `demo-video-v2.mp4` — **2 min 02 s (121.97 s), 1280x720,
+  H.264 + AAC, 2.1 MB** (ffprobe verified). Same `narration.mp3` as v1
+  (reused, not re-recorded). 9 slides: title, problem, the 5 screenshot
+  PNGs in order, limits, links (durations 9/17/19/13/13/17/11/12/10 s).
+  A frame extracted at 60 s shows the Q2 clock screenshot, clean and
+  legible. Like v1, this is a narrated walkthrough, not a live screen
+  recording — the interactive proof is the live demo link
+  https://ljl06.github.io/chip-datasheet-ai/.
+
 ## What is still broken / untested
-- **End-to-end run in a real Chrome browser is STILL untested** — the headless
-  Chromium on this VM cannot start (Hatch WebGL domain policy / sandbox proxy
-  socket unavailable to this agent), so the fix above is proven with the real
-  model in Node, not in a literal browser. It MUST be clicked through once in
-  the user's own Chrome on https://ljl06.github.io/chip-datasheet-ai/
-  (Load AI model → ask "What is the I/O supply voltage?" and "Which pins are
-  strapping pins?") after re-uploading the fixed `app.js`, before the demo
-  video is recorded. If it fails there, the fallback still works, but the
-  "AI" claim in the submission must be downgraded honestly.
+- **End-to-end run in a real Chrome browser: TESTED 2026-11-28 18:32 CST**
+  on https://ljl06.github.io/chip-datasheet-ai/ (user's own Chrome) after
+  re-uploading the fixed `app.js` — model loaded, all 4 RP2040 demo
+  questions correct as AI answers (see Demo video section above).
 - PDF upload path is code-complete but **not end-to-end tested** (no real PDF
   was run through it here). Test with a real RP2040/ESP32-S3 PDF before filming.
 - QA is extractive only: it cannot reason, cannot reliably read tables in
   PDFs, and can be confidently wrong. The UI says this and always shows the
   source sentence.
-- No demo video, no Devpost project page, nothing submitted (deliberately).
+- No Devpost project page, nothing submitted (deliberately). Demo video is
+  ready at `demo-video.mp4`.
 
 ## What the user still needs to decide / provide
 1. **Register on Devpost** (email + GitHub link) and join SLAY HACKS — do not
