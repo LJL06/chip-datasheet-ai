@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chip Datasheet AI — Ask your datasheet, get answers with sources</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; line-height: 1.55; color: #1a1a1a; background: #fafafa; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  h2 { font-size: 1.05rem; margin: 24px 0 8px; }
+  .sub { color: #555; margin: 0 0 16px; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .82rem; background: #eee; }
+  .badge.ready { background: #d9f2e2; color: #14532d; }
+  .badge.loading { background: #fef3c7; color: #7c2d12; }
+  .badge.failed { background: #fee2e2; color: #7f1d1d; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 12px; padding: 16px; margin: 12px 0; }
+  button { cursor: pointer; border: 1px solid #999; background: #fff; border-radius: 8px; padding: 8px 14px; font-size: .95rem; margin: 2px; }
+  button.primary { background: #111; color: #fff; border-color: #111; }
+  button.active { background: #dbeafe; border-color: #2563eb; }
+  button:disabled { opacity: .5; cursor: wait; }
+  input[type=text], textarea { width: 100%; padding: 10px; border: 1px solid #bbb; border-radius: 8px; font-size: 1rem; font-family: inherit; }
+  textarea { min-height: 110px; }
+  .answer { font-size: 1.25rem; font-weight: 650; }
+  blockquote { border-left: 3px solid #2563eb; margin: 8px 0; padding: 6px 12px; background: #eff6ff; }
+  .muted { color: #666; font-size: .9rem; }
+  .small { font-size: .82rem; }
+  .warn { color: #7f1d1d; }
+  pre { background: #111; color: #ddd; padding: 12px; border-radius: 8px; overflow: auto; font-size: .8rem; max-height: 180px; }
+  .chip-q { display: block; text-align: left; width: 100%; margin: 4px 0; }
+  #context-preview { white-space: pre-wrap; background: #f4f4f4; padding: 10px; border-radius: 8px; font-size: .85rem; max-height: 220px; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>Chip Datasheet AI</h1>
+<p class="sub">Upload or paste a chip datasheet, ask a question about pinout, power, timing or the typical circuit — and get an answer with the exact source sentence quoted. Built for students who are tired of Ctrl+F-ing a 600-page PDF.</p>
+<p><span id="model-status" class="badge">Model not loaded yet</span>
+<button id="preload">Load AI model</button></p>
+
+<div class="card">
+  <h2>1 · Pick a demo datasheet</h2>
+  <button class="demo-btn" data-demo="rp2040">RP2040 (Raspberry Pi)</button>
+  <button class="demo-btn" data-demo="esp32s3">ESP32-S3 (Espressif)</button>
+  <p class="muted small">Demo excerpts are real, verified specs from the public datasheets — see BUILD_NOTES.md for sources. Or bring your own:</p>
+  <textarea id="paste" placeholder="Paste datasheet text here…"></textarea>
+  <button id="paste-btn">Use pasted text</button>
+  <label style="display:block;margin-top:10px">Or upload a PDF:
+    <input type="file" id="pdf" accept="application/pdf">
+  </label>
+  <p class="muted small" id="char-count"></p>
+  <div id="context-preview"></div>
+</div>
+
+<div class="card">
+  <h2>2 · Ask a question</h2>
+  <input type="text" id="question" placeholder="e.g. How many GPIO pins does the RP2040 have?">
+  <p style="margin:8px 0"><button id="ask" class="primary">Ask</button></p>
+  <div id="demo-questions"></div>
+</div>
+
+<div class="card">
+  <h2>3 · Answer, with its source</h2>
+  <div id="result"><p class="muted">No question asked yet. Try a demo question above.</p></div>
+</div>
+
+<div class="card">
+  <h2>How it works (honest version)</h2>
+  <p class="small">The AI is <b>DistilBERT, fine-tuned for extractive question-answering</b>, running <b>entirely in your browser</b> via Transformers.js — no server, no API key, your datasheet never leaves your machine. It reads the text in ~120-word chunks and returns the span it is most confident about, with a confidence score and the source sentence.</p>
+  <p class="small">If the model cannot load (no network, download blocked), the app falls back to keyword sentence-matching — and <b>labels it clearly as “规则匹配（非 AI）”</b>. A fallback answer is never presented as an AI answer.</p>
+  <p class="small">Limits: the model only answers what is actually written in the text you give it. It cannot reason, cannot read tables in PDFs reliably, and can be confidently wrong — always check the quoted source before using an answer in a design.</p>
+  <pre id="log"></pre>
+</div>
+
+<script src="demo-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
